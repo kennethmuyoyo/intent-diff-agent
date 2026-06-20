@@ -2,12 +2,13 @@
 
 A PR-time gate that distills the developer's AI-agent conversation into **settled
 intent**, diffs that intent against the actual code change, and surfaces each
-divergence as a neutral question the author must answer to merge.
+divergence as a neutral question the author must answer before merging.
 
-The insight: the real intent already exists, uncontaminated, in the agent
-transcript that produced the code. Mine that — don't ask the author to re-write it
-after the fact. Everything runs **locally on your Claude Code subscription**; the
-raw transcript never leaves your machine, only the distilled intent does.
+The insight: the real intent already exists, uncontaminated, in the agent transcript
+that produced the code — including the code you **rejected** and the options you
+**chose**. Mine that; don't ask the author to re-write it after the fact. Everything
+runs **locally on your Claude Code or Cursor subscription** (no API key) — the raw
+transcript never leaves your machine; only the distilled intent does.
 
 ---
 
@@ -16,134 +17,135 @@ raw transcript never leaves your machine, only the distilled intent does.
 From inside the repo, on the branch under review:
 
 ```bash
-intent-diff                  # distill + diff working-tree vs HEAD, print to terminal
-intent-diff --pr 1           # diff the PR (base..head), print, offer to post the gate
-intent-diff --pr 1 --post    # also post: findings comment + blocking commit status
-intent-diff --pr 1 --resolve # unblock — flip the status to success after you've answered
+intent-diff                  # uncommitted work: diff working-tree vs HEAD
+intent-diff --base HEAD~2    # committed work: diff the last 2 commits
+intent-diff --pr 7           # a PR: diff base..head, offer to post the gate
+intent-diff --pr 7 --post    # also post: findings comment + blocking status
+intent-diff --pr 7 --resolve # unblock after you've answered each question
 ```
 
-Or inside a Claude Code session: `/intent-diff --pr 1` (same engine, asks before posting).
+(Inside a Claude Code session: `/intent-diff --base HEAD~2`.)
 
-It auto-finds the transcript for the current branch and prints which one it used, so
-you can catch a wrong match. Distill + diff each run as a `claude -p` call (a couple of
-minutes total on `sonnet`).
+It auto-finds the agent session for the current branch and prints which one it used
+(`• source: …`) so you can catch a wrong pick — override with `--transcript` /
+`--composer`. If nothing is uncommitted it auto-diffs your branch against its base;
+narrow with `--base`.
 
 ### Flags
 | flag | meaning |
 |---|---|
-| `--pr N` | PR number → diff `base..HEAD` and enable posting |
-| `--repo owner/repo` | default: inferred from `gh` |
-| `--branch B` | default: current branch |
-| `--transcript PATH` | skip auto-find, use this transcript |
-| `--model M` | model alias (default `sonnet`; mapped to `sonnet-4` on Cursor) |
-| `--engine E` | LLM backend: `auto` (default) / `claude` / `cursor` |
-| `--post` | post the gate without prompting |
-| `--resolve` | set the `intent-diff` status to success (the unblock) |
-| `--yes` | don't prompt before posting |
+| `--base REF` | diff `REF..HEAD` (e.g. `HEAD~2`, `origin/main`) — for committed work |
+| `--pr N` | diff a PR (`base..head`) and enable posting |
+| `--post` / `--resolve` | post the gate / flip the status to `success` (the unblock) |
+| `--source claude\|cursor\|auto` | which IDE's transcript (auto: Claude Code, else Cursor) |
+| `--engine claude\|cursor\|auto` | which LLM backend (auto: claude if installed, else cursor-agent) |
+| `--transcript PATH` / `--composer ID` | override auto-find (Claude Code / Cursor) |
+| `--model M` | model alias (default `sonnet`; mapped to `composer-2.5` on Cursor) |
+| `--repo owner/repo` / `--branch B` / `--yes` | repo (default from gh) / branch / skip the post prompt |
 
 ---
 
 ## What it does, stage by stage
 
 ```
-find transcript ─→ distill ─→ collect diff ─→ verifying differ ─→ render ─→ gate
-   (join key)     (claude -p)    (git)          (claude -p)       (term)   (gh)
+find session ─→ distill ─→ collect diff ─→ verifying differ ─→ render ─→ gate
+  (join key)   (subscription)   (git)        (subscription)    (term)    (gh)
 ```
 
-1. **find** — joins `cwd + branch` to the Claude Code session under `~/.claude/projects`
-   (confirms via the `cwd` field inside the JSONL, not the lossy dir name).
-2. **distill** — collapses the transcript to *settled* intent: behaviors, constraints,
-   discarded branches (deferred ≠ done), non-code requests, and **privacy flags** (it
-   never copies secrets into the output).
-3. **collect diff** — the changed files + hunks (deterministic; this is what's fed to the differ).
-4. **verifying differ** — verifies each intended behavior against the **real code**
-   (reads declarations, not filenames), and classifies anything unexplained as
-   `drift` / `revision` / `bug`. Default to *uncertain + ask* rather than a false accusation.
-5. **render** — prints the Intent-Diff to the terminal.
-6. **gate** — posts a single findings comment and sets a commit status
-   (`intent-diff` = `failure` while divergences are open, `success` when resolved).
+1. **find** — joins `cwd + branch` to the agent session: a Claude Code JSONL under
+   `~/.claude/projects`, or a Cursor composer in its SQLite DB. Prefers substantial
+   sessions (filters sub-minute strays); branch is the *selector*, not a within-session
+   filter (sessions often span a branch switch).
+2. **distill** — collapses the session to *settled* intent: `behaviors`, `constraints`,
+   `negative_constraints` (must-nots mined from code/actions you **rejected** or
+   interrupted), `discarded` (deferred ≠ done), non-code requests, and `privacy_flags`
+   (never copies secrets into the output). One `claude -p` / `cursor-agent` call.
+3. **collect diff** — deterministic change inventory + current file contents (so the
+   differ verifies in one pass instead of many file-read turns).
+4. **verifying differ** — a single pass that (a) verifies each behavior against the
+   **real code** (reads declarations, not filenames), (b) checks each must-not for
+   **violations**, (c) classifies anything unexplained as `drift` / `revision` / `bug`.
+   Discipline: cite `file:line`, and default to *uncertain + ask* over a false accusation.
+5. **render** — prints the Intent-Diff to the terminal (✓ behaviors, ✗ VIOLATED
+   must-nots, and a neutral question per divergence).
+6. **gate** — one PR comment + a commit status (`intent-diff` = `failure` while
+   divergences/violations are open, `success` when resolved).
 
 ---
 
-## Setup (already done on this machine; here's how to redo / set up elsewhere)
+## Choosing the diff (important)
 
-**Requirements:** macOS/Linux, `python3` (stdlib only — no pip installs), the `claude`
-CLI logged into a Claude **Pro/Max** subscription, and `gh` authenticated.
+- **Uncommitted work** → plain `intent-diff` (working tree vs HEAD).
+- **Committed on a feature branch** → `--base HEAD~2` (the range that is your work).
+  Plain `intent-diff` auto-falls-back to *branch vs its base* (`origin/main`/`develop`/…),
+  which can be broad on long-lived branches — it prints the file count so you can narrow.
+- **A PR** → `--pr N` (diffs `base..head`).
 
-1. **Clone the repo** somewhere stable, then run `./install.sh` — it does steps 4–5
-   below for you (symlinks the launcher onto your PATH, installs the slash command).
+---
 
-2. **An LLM backend on your subscription (no API key).** The engine auto-detects:
-   - **Claude Code** present → uses `claude -p` (non-bare, reads your Pro/Max login).
-     Don't set `ANTHROPIC_API_KEY` — it overrides the subscription.
-   - else **Cursor** → uses `cursor-agent -p --mode ask` on your Cursor subscription;
-     if you haven't logged its CLI in, the tool prints `cursor-agent login` and stops
-     (one-time). Most Cursor devs only use the GUI side panel — that's fine for
-     **capture** (we read its local DB), but the **distill/diff** step needs one of
-     these CLIs logged in, or use `--engine claude` if you have Claude Code too.
-   - Force a backend with `--engine claude|cursor`. Capture works from either IDE
-     regardless of which engine distills.
+## Setup (per machine)
 
-3. **`gh` authenticated with the `repo` scope** (covers commit statuses + branch protection):
-   ```bash
-   gh auth status                 # confirm the right account is active
-   gh auth switch --user <you>    # if needed
-   gh auth setup-git              # so HTTPS git push uses gh creds
-   ```
+**Requirements:** macOS/Linux, `python3` (stdlib only — no pip installs), a logged-in
+**Claude Code** (`claude`, Pro/Max) and/or **Cursor** (`cursor-agent login`); and `gh`
+authenticated (with the `repo` scope) for posting to PRs.
 
-4. **Put `intent-diff` on PATH** (or just run `./install.sh`):
-   ```bash
-   ln -sf "$(pwd)/intent-diff" /opt/homebrew/bin/intent-diff   # run from the repo dir
-   ```
-
-5. **Slash command** — `~/.claude/commands/intent-diff.md` exists; `/intent-diff` appears
-   in any *new* Claude Code session (restart an already-open one to pick it up).
+1. **Clone the repo, then `./install.sh`** — checks prereqs, symlinks `intent-diff`
+   onto your PATH, installs the `/intent-diff` slash command, and warns if
+   `ANTHROPIC_API_KEY` is set.
+2. **LLM backend, no API key.** Auto-detected:
+   - **Claude Code** → `claude -p` (non-bare, reads your Pro/Max login). Don't set
+     `ANTHROPIC_API_KEY` — it overrides the subscription.
+   - else **Cursor** → `cursor-agent -p --mode ask` (run `cursor-agent login` once;
+     the tool prompts you if not). Cursor's premium models (Sonnet) have a monthly cap —
+     the default `composer-2.5` avoids it.
+   - Force with `--engine claude|cursor`. Capture works from either IDE regardless of
+     which engine distills.
+3. **`gh` authed with `repo` scope** (commit statuses + branch protection):
+   `gh auth status`, `gh auth setup-git`.
 
 ---
 
 ## Making it actually block a merge (one-time, per repo)
 
-Setting a `failure` status only *blocks* the merge if `intent-diff` is a **required
-status check**. After the gate has posted the status once, make it required:
-
-- **UI:** repo → Settings → Branches → branch protection for your base branch →
-  "Require status checks to pass" → tick `intent-diff`.
-- **API (needs repo admin):**
+A `failure` status only *blocks* if `intent-diff` is a **required status check**:
+- **UI:** repo → Settings → Branches → "Require status checks to pass" → tick
+  `intent-diff` (it appears after the gate posts it once).
+- **API:**
   ```bash
   gh api -X PATCH repos/<owner>/<repo>/branches/<base>/protection/required_status_checks \
     -f 'contexts[]=intent-diff'
   ```
 
-Once required, a `failure` **or a missing** `intent-diff` status blocks merge — which
-also means the gate is *enforced*: skip running the tool and the PR stays blocked.
-
-> Note: classic branch protection on a **private personal** repo needs GitHub Pro;
-> it's free on **org** repos (e.g. `signvrse/*`) and public repos.
+Then a `failure` **or a missing** status blocks merge — so the gate is enforced (skip
+running it → the PR stays blocked).
+> Classic branch protection needs **GitHub Pro** on a *private personal* repo; it's free
+> on **org** and public repos.
 
 ---
 
 ## Privacy
 
-The raw transcript never leaves your machine. The distiller is instructed to put any
-secrets/credentials/PII it sees into generic `privacy_flags` (e.g. "transcript
-contained a plaintext client secret") and **never reproduce the values**. Only the
-distilled intent and the findings comment are published. Workdir is
-`~/.cache/intent-diff/<key>` — outside the analyzed repo.
+The raw transcript never leaves your machine. The distiller flags any secrets/PII
+generically in `privacy_flags` ("transcript contained a plaintext client secret") and
+**never reproduces the values**. Only the distilled intent and the findings comment are
+published. Workdir is `~/.cache/intent-diff/<key>`, outside the analyzed repo.
 
 ---
 
 ## Troubleshooting
 
-- **"no transcript found"** — you're not on the branch you did the work on, or the work
-  was in a different working dir. Pass `--transcript <path>`; list candidates with
-  `python3 find_transcript.py --branch <b>`.
-- **`claude -p` errors / wrong account** — make sure you're logged into the subscription
-  and `ANTHROPIC_API_KEY` is unset. `claude -p "hi" --model haiku` to smoke-test.
-- **status posts but PR isn't blocked** — `intent-diff` isn't a required check yet (see above).
-- **branch protection 403 "Upgrade to GitHub Pro"** — private personal repo limit; use an
-  org/public repo.
-- **PR diff looks wrong/empty** — the base ref must exist locally; the engine falls back to
-  `origin/<base>`, so `git fetch` the base branch first.
+- **0 behaviors / "no intent"** — usually the wrong session was picked or there's no
+  diff. Check the `• source:` line; override with `--transcript PATH` (Claude Code) or
+  `--composer ID` (Cursor — list ids with `python3 cursor_adapter.py --list`).
+- **`diff: 0 changed`** — your work is committed; use `--base HEAD~2` (or `--pr N`).
+  Plain `intent-diff` only sees *uncommitted* changes unless it can find a base branch.
+- **wrong session picked** — the auto-pick prefers long sessions and filters sub-minute
+  strays, but `--transcript` / `--composer` always override.
+- **`claude -p` wrong account / billed** — ensure you're logged into the subscription and
+  `ANTHROPIC_API_KEY` is unset (`claude -p "hi" --model haiku` to smoke-test).
+- **Cursor "usage limit"** — Sonnet is capped on Pro; stay on the default
+  `composer-2.5` (or `--model composer-2.5`).
+- **status posts but PR not blocked** — `intent-diff` isn't a required check yet (above).
 
 ---
 
@@ -151,20 +153,24 @@ distilled intent and the findings comment are published. Workdir is
 
 | file | role |
 |---|---|
-| `intent-diff` / `intent_diff.py` | launcher + orchestrator (the engine) |
-| `find_transcript.py` | transcript ↔ branch join |
-| `normalize.py` | Claude Code transcript adapter + signal extraction |
-| `distill.py` · `distill_prompt.md` · `distill_schema.json` | distiller (claude -p) |
-| `collect_diff.py` | deterministic change inventory |
-| `differ.py` · `differ_prompt.md` · `differ_schema.json` | verifying differ (claude -p) |
-| `differ_agent.md` | design notes for the multi-agent (`--thorough`) differ |
+| `intent-diff` · `intent_diff.py` | launcher + orchestrator (the engine) |
+| `find_transcript.py` · `normalize.py` | Claude Code: session↔branch join + transcript adapter |
+| `cursor_adapter.py` | Cursor: composer↔folder join + adapter (reads Cursor's SQLite) |
+| `llm.py` | LLM backend: `claude -p` / `cursor-agent`, structured output, spinner |
+| `distill.py` · `distill_prompt.md` · `distill_schema.json` | distiller |
+| `collect_diff.py` | deterministic change inventory + file contents |
+| `differ.py` · `differ_prompt.md` · `differ_schema.json` | verifying differ |
 | `render_diff.py` | terminal report |
 | `gate.py` | PR comment + blocking commit status (via `gh`) |
-| `~/.claude/commands/intent-diff.md` | the `/intent-diff` slash command |
+| `install.sh` · `intent-diff.command.md` | installer + `/intent-diff` slash command |
+
+---
 
 ## Not yet (by leverage)
 
-1. `--thorough` differ mode — one independent `claude -p` verifier per behavior.
-2. Fetch-less PR diffs via `gh pr diff` (today the base ref must be local).
-3. Team phase: a **GitHub App** identity instead of a personal `gh` token, so the check
-   isn't tied to one person and can't be silently self-cleared.
+1. **Smarter session↔diff join** — match a session's time-window / touched files to the
+   diff's commits (today: branch + substance + recency).
+2. **`--thorough` differ** — one independent verifier per behavior (current is single-shot).
+3. **Team phase** — a **GitHub App** identity instead of a personal `gh` token (so the
+   check isn't tied to one person and can't be silently self-cleared); host the repo for
+   `git clone && ./install.sh`.
