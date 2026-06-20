@@ -1,0 +1,80 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["goal", "behaviors", "constraints", "negative_constraints", "discarded", "excluded_as_non_code_intent", "secondary_artifacts", "privacy_flags"],
+  "properties": {
+    "goal": {
+      "type": "string",
+      "description": "One sentence: the settled overall objective of this session."
+    },
+    "behaviors": {
+      "type": "array",
+      "description": "Settled intended CODE behaviors/constraints, each atomic enough to diff against one change.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "statement", "source", "confidence"],
+        "properties": {
+          "id": {"type": "string", "description": "short stable id e.g. B1"},
+          "statement": {"type": "string", "description": "one atomic intended behavior, present-tense"},
+          "source": {"type": "string", "description": "short paraphrase/quote of the originating user turn"},
+          "confidence": {"type": "string", "enum": ["explicit", "implied"]}
+        }
+      }
+    },
+    "constraints": {
+      "type": "array",
+      "description": "Domain assertions by the developer that reframe how the code should be read (not behaviors themselves).",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["statement", "source"],
+        "properties": {
+          "statement": {"type": "string"},
+          "source": {"type": "string"}
+        }
+      }
+    },
+    "negative_constraints": {
+      "type": "array",
+      "description": "Things the author explicitly REJECTED — the code must NOT do these. Derived from the REJECTIONS section (rejected/interrupted agent actions + the author's stated reason). Each is a checkable 'must not' the differ can test the final code against. Only include rejections that imply a lasting rule; a one-off wrong path with no rule goes in discarded.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["statement", "source"],
+        "properties": {
+          "statement": {"type": "string", "description": "a must-not, e.g. 'bin location must not be read from the calc index'"},
+          "source": {"type": "string", "description": "the rejected action + reason it came from"}
+        }
+      }
+    },
+    "discarded": {
+      "type": "array",
+      "description": "Branches asked-for then reversed/abandoned/deferred. Proves noise was stripped, not averaged in. MUST capture investigate-then-defer (deferred != done).",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["statement", "why_discarded"],
+        "properties": {
+          "statement": {"type": "string"},
+          "why_discarded": {"type": "string", "description": "e.g. 'investigated then deferred', 'user reversed it', 'superseded by B3'"}
+        }
+      }
+    },
+    "excluded_as_non_code_intent": {
+      "type": "array",
+      "description": "Requests that are NOT code intent (docs, messages, deploy/test/run, env setup, exploratory questions). One short string each.",
+      "items": {"type": "string"}
+    },
+    "secondary_artifacts": {
+      "type": "array",
+      "description": "Files produced as byproducts (spec docs, test scripts, guides, .env) that the differ should not flag as unexplained. One short string each.",
+      "items": {"type": "string"}
+    },
+    "privacy_flags": {
+      "type": "array",
+      "description": "Generic notes about secrets/PII PRESENT in the raw transcript (never the values). Empty array if none.",
+      "items": {"type": "string"}
+    }
+  }
+}

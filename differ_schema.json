@@ -1,0 +1,59 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["behaviors", "negative_checks", "unexplained", "not_flagged"],
+  "properties": {
+    "negative_checks": {
+      "type": "array",
+      "description": "One verdict per negative_constraint (must-not) in the intent: does the merged code respect or violate it? Empty if the intent has no negative_constraints.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["statement", "verdict", "evidence"],
+        "properties": {
+          "statement": {"type": "string", "description": "the must-not, restated briefly"},
+          "verdict": {"type": "string", "enum": ["respected", "violated", "uncertain"]},
+          "evidence": {"type": "string", "description": "file:line showing it's respected or violated"},
+          "question": {"type": ["string", "null"], "description": "neutral question if violated/uncertain, else null"}
+        }
+      }
+    },
+    "behaviors": {
+      "type": "array",
+      "description": "One verdict per intended behavior/constraint from the settled intent.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "verdict", "statement", "evidence"],
+        "properties": {
+          "id": {"type": "string"},
+          "statement": {"type": "string", "description": "the intended behavior, restated briefly"},
+          "verdict": {"type": "string", "enum": ["present", "partial", "absent", "contradicted", "uncertain"]},
+          "evidence": {"type": "string", "description": "file:line citations for the verdict, or why uncertain"},
+          "question": {"type": ["string", "null"], "description": "neutral Maieutic question if verdict != present, else null"}
+        }
+      }
+    },
+    "unexplained": {
+      "type": "array",
+      "description": "Changes in the diff that the settled intent does not account for.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["title", "proposed", "severity", "detail", "question"],
+        "properties": {
+          "title": {"type": "string"},
+          "proposed": {"type": "string", "enum": ["drift", "revision", "bug"]},
+          "severity": {"type": "string"},
+          "detail": {"type": "string"},
+          "question": {"type": "string", "description": "neutral Maieutic question for the author"}
+        }
+      }
+    },
+    "not_flagged": {
+      "type": "array",
+      "description": "Changed files explained by intent or declared secondary artifacts; one short string each.",
+      "items": {"type": "string"}
+    }
+  }
+}

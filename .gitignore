@@ -1,0 +1,16 @@
+# python
+__pycache__/
+*.py[cod]
+
+# scratch / working dirs — may hold real repo snapshots or client code (never commit)
+_snapshot/
+_demo/
+_*/
+
+# stray local run outputs (the engine writes its workdir to ~/.cache/intent-diff)
+distilled_*.json
+intent_diff_*.json
+*.out
+
+# os
+.DS_Store
